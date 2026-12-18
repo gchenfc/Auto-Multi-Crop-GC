@@ -195,7 +195,7 @@ function clamp(v, minV, maxV) {
 /**
  * Refines a 4-corner polygon using RANSAC sub-pixel Sobel gradient line fitting.
  */
-function refineQuadRansac(grayMat, approxQuad, searchRadius = 12, borderMargin = 10) {
+function refineQuadRansac(grayMat, approxQuad, searchRadius = 12, borderMargin = 10, maxDisplacement = 18.0) {
   const ordered = orderCorners(approxQuad);
   const h = grayMat.rows;
   const w = grayMat.cols;
@@ -294,7 +294,7 @@ function refineQuadRansac(grayMat, approxQuad, searchRadius = 12, borderMargin =
         const ix = (C1 * B2 - C2 * B1) / det;
         const iy = (A1 * C2 - A2 * C1) / det;
         const dist = Math.hypot(ix - ordered[i][0], iy - ordered[i][1]);
-        if (dist < 18.0) {
+        if (dist < maxDisplacement) {
           refinedCorners.push([ix, iy]);
         } else {
           refinedCorners.push([ordered[i][0], ordered[i][1]]);
@@ -677,6 +677,66 @@ async function rotateBitmapToBlob(imageBitmap, angleCw) {
   }
 }
 
+/**
+ * Refines existing rough quads on a scan ImageBitmap using RANSAC Sobel sub-pixel edge fitting.
+ */
+async function refineQuadsInImage(imageBitmap, quads, margin = 2, searchRadius = 35, maxDisplacement = 50.0) {
+  await ensureCV();
+  const origW = imageBitmap.width;
+  const origH = imageBitmap.height;
+  const maxDimOrig = Math.max(origW, origH);
+
+  const scaleMid = Math.min(1.0, 2000.0 / maxDimOrig);
+  const midW = Math.max(1, Math.round(origW * scaleMid));
+  const midH = Math.max(1, Math.round(origH * scaleMid));
+  const bmMid = Math.max(5, Math.round(SCANNER_BORDER_MARGIN * scaleMid));
+
+  const midRgba = bitmapToCanvasMat(imageBitmap, midW, midH);
+  const grayMid = new cv.Mat();
+
+  try {
+    cv.cvtColor(midRgba, grayMid, cv.COLOR_RGBA2GRAY);
+    const refinedPhotos = [];
+    const allDebugPoints = [];
+
+    for (const q of quads) {
+      const approxMid = q.corners.map(([x, y]) => [x * scaleMid, y * scaleMid]);
+      const { corners: refMid, sampledEdgePoints } = refineQuadRansac(
+        grayMid,
+        approxMid,
+        searchRadius,
+        bmMid,
+        maxDisplacement
+      );
+      const refOrig = refMid.map(([x, y]) => [x / scaleMid, y / scaleMid]);
+      const expanded = expandQuadCorners(refOrig, margin);
+      const rounded = expanded.map(([x, y]) => [Math.round(x * 100) / 100, Math.round(y * 100) / 100]);
+      const cornersOrd = orderCorners(rounded);
+      const { flagged, reasons } = computeQcFlags(cornersOrd);
+
+      refinedPhotos.push({
+        photoId: q.photoId,
+        corners: cornersOrd,
+        flagged,
+        flag_reasons: reasons
+      });
+
+      for (const pt of sampledEdgePoints) {
+        allDebugPoints.push([
+          Math.round((pt[0] / scaleMid) * 10) / 10,
+          Math.round((pt[1] / scaleMid) * 10) / 10
+        ]);
+      }
+    }
+
+    return { refinedPhotos, debugPoints: allDebugPoints };
+  } finally {
+    midRgba.delete();
+    grayMid.delete();
+    imageBitmap.close();
+  }
+}
+
 self.onmessage = async (e) => {
   const { id, action, payload } = e.data;
   try {
@@ -685,6 +745,15 @@ self.onmessage = async (e) => {
       self.postMessage({ id, ok: true, result: { ready: true } });
     } else if (action === 'detect') {
       const result = await detectPhotosInImage(payload.bitmap, payload.fileName, payload.margin);
+      self.postMessage({ id, ok: true, result });
+    } else if (action === 'refineQuads') {
+      const result = await refineQuadsInImage(
+        payload.bitmap,
+        payload.quads,
+        payload.margin,
+        payload.searchRadius,
+        payload.maxDisplacement
+      );
       self.postMessage({ id, ok: true, result });
     } else if (action === 'cropBatch') {
       const { bitmap, jobs, margin } = payload;

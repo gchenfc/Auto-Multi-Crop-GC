@@ -80,8 +80,8 @@ function createWorkerClient(scriptPath, onEvent) {
   };
 }
 
-const cvWorker = createWorkerClient('cv-worker.js?v=2');
-const ortWorker = createWorkerClient('ort-worker.js?v=2', (evt) => {
+const cvWorker = createWorkerClient('cv-worker.js?v=3');
+const ortWorker = createWorkerClient('ort-worker.js?v=3', (evt) => {
   if (evt.type === 'modelProgress') {
     if (evt.stage === 'download') {
       const mbLoaded = (evt.loaded / (1024 * 1024)).toFixed(1);
@@ -959,6 +959,135 @@ function deleteSelectedCrop() {
   showToast('🗑️ Deleted crop polygon');
 }
 
+async function snapSelectedOrScanQuads() {
+  if (!currentScanName) {
+    showToast('Select a scan first');
+    return;
+  }
+  const file = scanFiles.get(currentScanName);
+  const scan = manifestData.scans[currentScanName];
+  if (!file || !scan || scan.photos.length === 0) {
+    showToast('No quads or scan image available to snap');
+    return;
+  }
+
+  const targetPhotos = selectedPhotoIdx >= 0 ? [scan.photos[selectedPhotoIdx]] : scan.photos;
+  const margin = getCropMargin();
+  saveStateToHistory();
+  setProgress(15, `Snapping ${targetPhotos.length} quad(s) to photo edges...`);
+
+  try {
+    await cvWorker.call('init');
+    const bitmap = await createImageBitmap(file);
+    const quads = targetPhotos.map((p) => ({ photoId: p.id, corners: p.corners }));
+    const { refinedPhotos, debugPoints } = await cvWorker.call(
+      'refineQuads',
+      { bitmap, quads, margin, searchRadius: 35, maxDisplacement: 50.0 },
+      [bitmap]
+    );
+
+    const refinedMap = new Map(refinedPhotos.map((r) => [r.photoId, r]));
+    for (const p of targetPhotos) {
+      const ref = refinedMap.get(p.id);
+      if (ref) {
+        p.corners = ref.corners;
+        p.flagged = ref.flagged;
+        p.flag_reasons = ref.flag_reasons;
+      }
+    }
+    scanDebugPoints.set(currentScanName, debugPoints);
+
+    setProgress(70, `Re-cropping ${targetPhotos.length} snapped photo(s)...`);
+    const cropBitmap = await createImageBitmap(file);
+    const jobs = targetPhotos.map((p) => ({
+      photoId: p.id,
+      corners: p.corners,
+      rotation: p.rotation || 0
+    }));
+    const cropped = await cvWorker.call('cropBatch', { bitmap: cropBitmap, jobs, margin: 0 }, [cropBitmap]);
+    for (const item of cropped) {
+      setCroppedBlob(item.photoId, item.blob);
+    }
+
+    hideProgress();
+    renderScanList();
+    draw();
+    if (activeTab === 'gallery') renderGallery();
+    showToast(`🧲 Snapped ${targetPhotos.length} quad(s) to photo edges`);
+  } catch (err) {
+    hideProgress();
+    showToast('❌ Snap failed: ' + err.message);
+  }
+}
+
+async function redetectCurrentScan() {
+  if (!currentScanName) {
+    showToast('Select a scan first');
+    return;
+  }
+  const file = scanFiles.get(currentScanName);
+  if (!file) {
+    showToast(`No image file loaded for ${currentScanName}`);
+    return;
+  }
+
+  const margin = getCropMargin();
+  saveStateToHistory();
+  setProgress(15, `Re-detecting photos in ${currentScanName}...`);
+
+  try {
+    await cvWorker.call('init');
+    const oldScan = manifestData.scans[currentScanName];
+    if (oldScan) {
+      for (const p of oldScan.photos) {
+        croppedBlobs.delete(p.id);
+        const oldUrl = croppedUrls.get(p.id);
+        if (oldUrl) URL.revokeObjectURL(oldUrl);
+        croppedUrls.delete(p.id);
+      }
+    }
+
+    const detectBitmap = await createImageBitmap(file);
+    const detected = await cvWorker.call(
+      'detect',
+      { bitmap: detectBitmap, fileName: currentScanName, margin },
+      [detectBitmap]
+    );
+    scanDebugPoints.set(currentScanName, detected.debugPoints);
+    manifestData.scans[currentScanName] = {
+      width: detected.width,
+      height: detected.height,
+      photo_count: detected.photos.length,
+      photos: detected.photos
+    };
+
+    if (detected.photos.length > 0) {
+      setProgress(65, `Cropping ${detected.photos.length} detected photo(s)...`);
+      const cropBitmap = await createImageBitmap(file);
+      const jobs = detected.photos.map((p) => ({
+        photoId: p.id,
+        corners: p.corners,
+        rotation: p.rotation || 0
+      }));
+      const cropped = await cvWorker.call('cropBatch', { bitmap: cropBitmap, jobs, margin: 0 }, [cropBitmap]);
+      for (const item of cropped) {
+        setCroppedBlob(item.photoId, item.blob);
+      }
+    }
+
+    selectedPhotoIdx = -1;
+    hideProgress();
+    renderScanList();
+    updateGalleryBadge();
+    draw();
+    if (activeTab === 'gallery') renderGallery();
+    showToast(`🔄 Re-detected ${detected.photos.length} photo(s) in ${currentScanName}`);
+  } catch (err) {
+    hideProgress();
+    showToast('❌ Re-detect failed: ' + err.message);
+  }
+}
+
 async function recropAllPhotos() {
   const scanNames = Object.keys(manifestData.scans).filter((n) => scanFiles.has(n));
   if (scanNames.length === 0) {
@@ -1373,6 +1502,8 @@ Object.assign(window, {
   toggleDebugOverlay,
   addPhotoCrop,
   deleteSelectedCrop,
+  snapSelectedOrScanQuads,
+  redetectCurrentScan,
   zoomIn,
   zoomOut,
   resetZoom,

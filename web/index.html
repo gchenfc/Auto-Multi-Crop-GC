@@ -115,6 +115,8 @@
               px
             </label>
             <button class="btn btn-secondary btn-sm" id="debug-toggle-btn" onclick="toggleDebugOverlay()" title="Show RANSAC Sobel edge points">🐞 Edge Points</button>
+            <button class="btn btn-secondary btn-sm" id="snap-quad-btn" onclick="snapSelectedOrScanQuads()" title="Snap selected quad (or all quads in scan) to photo edges using RANSAC">🧲 Snap to Edges</button>
+            <button class="btn btn-secondary btn-sm" id="redetect-scan-btn" onclick="redetectCurrentScan()" title="Re-run full auto-detection on current scan">🔄 Re-Detect Scan</button>
             <button class="btn btn-secondary btn-sm" onclick="undo()" title="Undo (Ctrl+Z)">↩️ Undo</button>
             <button class="btn btn-secondary btn-sm" onclick="addPhotoCrop()">➕ Add Crop</button>
             <button class="btn btn-danger btn-sm" onclick="deleteSelectedCrop()">🗑️ Delete</button>
@@ -141,6 +143,7 @@
               <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="rotateSelectedPhoto(-90)">↺ 90° CCW</button>
               <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="rotateSelectedPhoto(90)">↻ 90° CW</button>
             </div>
+            <button class="btn btn-primary btn-sm" style="width: 100%; margin-top: 8px;" onclick="snapSelectedOrScanQuads()">🧲 Snap Quad to Edges</button>
           </div>
         </div>
       </div>
@@ -168,6 +171,6 @@
   <!-- Toast Notification -->
   <div id="toast"></div>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>
