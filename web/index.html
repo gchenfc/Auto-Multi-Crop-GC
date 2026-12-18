@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Auto Multi-Crop GC — In-Browser Edition</title>
+  <link rel="stylesheet" href="styles.css?v=4">
+</head>
+<body>
+
+  <!-- Hidden File Inputs -->
+  <input type="file" id="folder-input" webkitdirectory multiple accept="image/*" hidden>
+  <input type="file" id="files-input" multiple accept="image/*" hidden>
+  <input type="file" id="manifest-input" accept=".json,application/json" hidden>
+
+  <!-- Top App Header -->
+  <div id="top-header">
+    <div class="app-brand">
+      <h1>Auto Multi-Crop GC</h1>
+      <span class="client-pill">100% Client-Side</span>
+    </div>
+
+    <div class="app-tabs">
+      <button class="tab-btn active" id="tab-editor" onclick="switchTab('editor')">
+        📐 1. Crop Quad Editor
+      </button>
+      <button class="tab-btn" id="tab-gallery" onclick="switchTab('gallery')">
+        🖼️ 2. Cropped Photo Gallery <span class="tab-badge" id="gallery-count-badge">0</span>
+      </button>
+    </div>
+
+    <div class="header-actions">
+      <button class="btn btn-secondary btn-sm" onclick="triggerFilesInput()" title="Add scan images">➕ Add Scans</button>
+      <button class="btn btn-secondary btn-sm" onclick="triggerManifestInput()" title="Import crops_manifest.json">📄 Import JSON</button>
+      <button class="btn btn-secondary btn-sm" onclick="loadDemoScan()" title="Load synthetic demo scan">✨ Demo</button>
+    </div>
+  </div>
+
+  <!-- Progress Banner -->
+  <div id="progress-banner">
+    <span id="progress-text">Processing...</span>
+    <div class="progress-track">
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
+    <button class="btn btn-danger btn-sm" id="progress-cancel-btn" onclick="cancelActiveTask()">Cancel</button>
+  </div>
+
+  <div id="app-body">
+    <!-- Welcome / Dropzone Overlay -->
+    <div id="welcome-overlay">
+      <div class="dropzone-card" id="dropzone-card">
+        <div class="dropzone-icon">🖼️</div>
+        <h2>Auto Multi-Crop GC (Browser SPA)</h2>
+        <p>
+          Drop scanned photo sheets or a folder here. Detection, RANSAC sub-pixel edge fitting,
+          perspective cropping, and EfficientNetV2 AI orientation run 100% locally in your browser —
+          your photos never leave your device.
+        </p>
+        <div class="dropzone-actions">
+          <button class="btn btn-primary" onclick="triggerFolderInput()">📁 Select Scan Folder</button>
+          <button class="btn btn-secondary" onclick="triggerFilesInput()">🖼️ Select Image Files</button>
+          <button class="btn btn-secondary" onclick="loadDemoScan()">✨ Load Demo Scan</button>
+          <button class="btn btn-secondary" onclick="triggerManifestInput()">📄 Import Manifest JSON</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- View 1: Crop Quad Editor -->
+    <div id="editor-view">
+      <div id="sidebar">
+        <div class="sidebar-header">
+          <div>
+            <h1>Scan Sheets</h1>
+            <p>Select scan &amp; inspect quad boundaries</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" onclick="triggerFolderInput()" title="Select scan folder">📁</button>
+        </div>
+
+        <div class="filter-bar">
+          <button class="filter-btn active" id="filter-all" onclick="setFilter('all')">All Scans</button>
+          <button class="filter-btn" id="filter-flagged" onclick="setFilter('flagged')">Flagged</button>
+        </div>
+
+        <div class="scan-list" id="scan-list"></div>
+
+        <div class="sidebar-footer">
+          <button class="btn btn-secondary" onclick="undo()" id="undo-btn" title="Keyboard shortcut: Ctrl+Z">
+            ↩️ Undo Edit
+          </button>
+          <button class="btn btn-secondary" onclick="downloadManifestJson()">
+            💾 Download crops_manifest.json
+          </button>
+          <button class="btn btn-secondary" onclick="exportDebugOverlaysZip()">
+            🖼️ Export Debug Overlays (ZIP)
+          </button>
+          <button class="btn btn-primary" onclick="recropAllPhotos()">
+            ✂️ Re-Crop All Photos
+          </button>
+          <button class="btn btn-secondary" onclick="downloadCroppedZip()">
+            📦 Download Cropped Photos (ZIP)
+          </button>
+          <button class="btn btn-secondary" id="save-folder-sidebar-btn" onclick="saveCroppedToDirectory()" style="display: none;">
+            📁 Save Cropped to Folder
+          </button>
+        </div>
+      </div>
+
+      <div id="main-content">
+        <div class="toolbar">
+          <div class="toolbar-title" id="current-scan-title">Select a scan</div>
+          <div class="toolbar-actions">
+            <label class="margin-control" title="Expand crop quad outward by N pixels">
+              Margin:
+              <input type="number" id="crop-margin-input" value="2" min="0" max="50">
+              px
+            </label>
+            <button class="btn btn-secondary btn-sm" id="debug-toggle-btn" onclick="toggleDebugOverlay()" title="Show RANSAC Sobel edge points">🐞 Edge Points</button>
+            <button class="btn btn-secondary btn-sm" id="snap-quad-btn" onclick="snapSelectedOrScanQuads()" title="Snap selected quad (or all quads in scan) to photo edges using RANSAC">🧲 Snap to Edges</button>
+            <button class="btn btn-secondary btn-sm" id="redetect-scan-btn" onclick="redetectCurrentScan()" title="Re-run full auto-detection on current scan">🔄 Re-Detect Scan</button>
+            <button class="btn btn-secondary btn-sm" onclick="undo()" title="Undo (Ctrl+Z)">↩️ Undo</button>
+            <button class="btn btn-secondary btn-sm" onclick="addPhotoCrop()">➕ Add Crop</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteSelectedCrop()">🗑️ Delete</button>
+            <button class="btn btn-secondary btn-sm" onclick="zoomIn()">🔍+</button>
+            <button class="btn btn-secondary btn-sm" onclick="zoomOut()">🔍-</button>
+            <button class="btn btn-secondary btn-sm" onclick="resetZoom()">Fit</button>
+          </div>
+        </div>
+
+        <div class="canvas-container" id="canvas-container">
+          <canvas id="cropCanvas"></canvas>
+          <div id="canvas-tooltip" class="canvas-tooltip" style="display: none;"></div>
+
+          <!-- Selection Info Card -->
+          <div class="info-card" id="info-card" style="display: none;">
+            <h3 id="info-photo-id">Photo Details</h3>
+            <img id="info-crop-thumb" style="width: 100%; height: 120px; object-fit: contain; border-radius: 6px; margin: 8px 0; background: #000; border: 1px solid var(--border-color);" alt="Crop Preview">
+            <div class="info-row"><span>Status:</span> <span class="val" id="info-status">OK</span></div>
+            <div class="info-row"><span>Size:</span> <span class="val" id="info-size">0 x 0 px</span></div>
+            <div class="info-row"><span>Aspect Ratio:</span> <span class="val" id="info-aspect">1.0</span></div>
+            <div class="info-row" id="info-flag-row" style="display: none; color: var(--warning);">
+              <span>Flag Reason:</span> <span class="val" id="info-flag-reason">-</span>
+            </div>
+            <div style="display: flex; gap: 6px; margin-top: 10px;">
+              <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="rotateSelectedPhoto(-90)">↺ 90° CCW</button>
+              <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="rotateSelectedPhoto(90)">↻ 90° CW</button>
+            </div>
+            <button class="btn btn-primary btn-sm" style="width: 100%; margin-top: 8px;" onclick="snapSelectedOrScanQuads()">🧲 Snap Quad to Edges</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- View 2: Cropped Photo Gallery & Orientation Editor -->
+    <div id="gallery-view">
+      <div class="gallery-toolbar">
+        <input type="text" class="gallery-search" id="gallery-search" placeholder="Search photo ID or scan..." oninput="renderGallery()">
+        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+          <span style="font-size: 13px; color: var(--text-muted);" id="gallery-status-label">0 Cropped Photos</span>
+          <button class="btn btn-secondary" id="save-rotations-btn" onclick="applyAndSaveRotations()" style="display: none; background-color: var(--warning); color: #0f172a; font-weight: 700;">💾 Apply Rotations</button>
+          <button class="btn btn-primary" onclick="autoRotateAll()">🤖 Auto-Rotate All (AI)</button>
+          <button class="btn btn-secondary" onclick="downloadCroppedZip()">📦 Download All (ZIP)</button>
+          <button class="btn btn-secondary" id="save-folder-gallery-btn" onclick="saveCroppedToDirectory()" style="display: none;">📁 Save to Folder</button>
+        </div>
+      </div>
+
+      <div class="gallery-grid-container">
+        <div class="gallery-grid" id="gallery-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast"></div>
+
+  <script type="module" src="app.js?v=4"></script>
+</body>
+</html>
