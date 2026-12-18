@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>About — Auto Multi-Crop GC</title>
+  <style>
+    :root {
+      --bg-dark: #0f172a;
+      --bg-card: #1e293b;
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --border-color: #334155;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      line-height: 1.6;
+    }
+
+    .card {
+      max-width: 680px;
+      width: 100%;
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+
+    h1 {
+      font-size: 24px;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      color: var(--text-muted);
+      font-size: 14px;
+      margin-bottom: 20px;
+    }
+
+    h2 {
+      font-size: 15px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--accent);
+      margin: 22px 0 8px;
+    }
+
+    p, li {
+      font-size: 15px;
+      color: var(--text-main);
+    }
+
+    ul {
+      padding-left: 20px;
+      margin-bottom: 12px;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 26px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background-color 0.2s;
+    }
+
+    .btn-primary {
+      background-color: var(--accent);
+      color: #0f172a;
+    }
+
+    .btn-primary:hover {
+      background-color: var(--accent-hover);
+      text-decoration: none;
+    }
+
+    .btn-secondary {
+      background-color: #334155;
+      color: var(--text-main);
+      border: 1px solid #475569;
+    }
+
+    .btn-secondary:hover {
+      background-color: #475569;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Auto Multi-Crop GC</h1>
+    <p class="subtitle">100% client-side multi-photo flatbed scan cropper &amp; AI auto-rotator</p>
+
+    <h2>TL;DR</h2>
+    <p>
+      Drop in flatbed scans containing 2–4+ printed photos on the same scanbed and this tool automatically
+      separates, perspective-crops, and rotates every photo upright—entirely inside your browser.
+    </p>
+    <ul>
+      <li><strong>Detection &amp; RANSAC Edge Fitting</strong>: Runs OpenCV.js (WASM) in a Web Worker to segment each photo, split touching photos, and snap quad edges to sub-pixel Sobel gradients.</li>
+      <li><strong>Interactive Editor</strong>: Drag corners, edges, or whole boxes, snap rough manual crops to edges, and undo with <code>Ctrl+Z</code> / <code>Cmd+Z</code>.</li>
+      <li><strong>AI Auto-Rotation</strong>: Lazily loads an EfficientNetV2 ONNX model via <code>onnxruntime-web</code> (WebGPU / WASM) to orient cropped photos upright.</li>
+      <li><strong>Private by Design</strong>: No backend server—your photos never leave your device.</li>
+    </ul>
+
+    <h2>Read the Blog Posts &amp; Source</h2>
+    <ul>
+      <li><a href="https://gerry-chen.com/blog/2026-12-18_auto_multi_crop_browser">Automatic Photo Cropper v2: Client Side</a> — how this browser edition works</li>
+      <li><a href="https://gerry-chen.com/blog/2026-09-10_auto_multi_crop">Automatic Photo Cropper v1</a> — the original wedding-slideshow Python CLI &amp; local server</li>
+      <li><a href="https://github.com/gchenfc/Auto-Multi-Crop-GC">GitHub Repository (gchenfc/Auto-Multi-Crop-GC)</a></li>
+    </ul>
+
+    <div class="actions">
+      <a class="btn btn-primary" href="./">← Back to Photo Cropper</a>
+      <a class="btn btn-secondary" href="https://gerry-chen.com/blog/2026-12-18_auto_multi_crop_browser">Read v2 Blog Post</a>
+      <a class="btn btn-secondary" href="https://github.com/gchenfc/Auto-Multi-Crop-GC">View on GitHub</a>
+    </div>
+  </main>
+</body>
+</html>
