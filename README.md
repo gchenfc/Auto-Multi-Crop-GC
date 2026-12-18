@@ -11,7 +11,7 @@ This repository provides **two complete, independent ways** to run the pipeline:
 | Version | Entrypoint | Where Processing Runs | Best For |
 | :--- | :--- | :--- | :--- |
 | **1. Local Python CLI & Server** | `photo_cropper.py` + `preview.html` | Local Python (`opencv-python` + `numpy`) reading/writing directly to disk | Large local batches (e.g., 100+ 600 DPI scans; ~25–45s for 100 photos) |
-| **2. 100% Client-Side Browser SPA** | `web/index.html` (and hosted at [`gerry-chen.com/auto-multi-crop-gc`](https://gerry-chen.com/auto-multi-crop-gc)) | Entirely in-browser via **OpenCV.js WASM** + **ONNX Runtime Web** (WebGPU / WASM) | Zero-install usage, sharing as a static web app, and full privacy (photos never leave your device) |
+| **2. 100% Client-Side Browser SPA** | `web/index.html` (and hosted at [`auto-multi-crop-gc.gerry-chen.com`](https://auto-multi-crop-gc.gerry-chen.com)) | Entirely in-browser via **OpenCV.js WASM** + **ONNX Runtime Web** (WebGPU / WASM) | Zero-install usage, sharing as a static web app, and full privacy (photos never leave your device) |
 
 ---
 
@@ -56,7 +56,7 @@ When running **Mode 1 (Python)** locally, it reads/writes:
 ## 🌐 Mode 2: Client-Side Browser SPA (`web/`)
 
 No Python, no backend, and no installation required:
-- **Live Hosted Version**: [https://gerry-chen.com/auto-multi-crop-gc](https://gerry-chen.com/auto-multi-crop-gc)
+- **Live Hosted Version**: [https://auto-multi-crop-gc.gerry-chen.com](https://auto-multi-crop-gc.gerry-chen.com)
 - **Run Locally**: Serve `web/` with any static HTTP server:
   ```bash
   python3 -m http.server 8000 --directory web
