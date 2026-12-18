@@ -29,3 +29,6 @@ ScanOldPhotos/
 ScanOldPhotosCropped/
 ScanOldPhotosDebug/
 
+# Netlify local state
+.netlify/
+
