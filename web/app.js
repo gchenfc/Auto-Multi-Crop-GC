@@ -80,8 +80,8 @@ function createWorkerClient(scriptPath, onEvent) {
   };
 }
 
-const cvWorker = createWorkerClient('cv-worker.js');
-const ortWorker = createWorkerClient('ort-worker.js', (evt) => {
+const cvWorker = createWorkerClient('cv-worker.js?v=2');
+const ortWorker = createWorkerClient('ort-worker.js?v=2', (evt) => {
   if (evt.type === 'modelProgress') {
     if (evt.stage === 'download') {
       const mbLoaded = (evt.loaded / (1024 * 1024)).toFixed(1);

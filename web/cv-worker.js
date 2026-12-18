@@ -12,26 +12,44 @@ let cv = null;
 
 function ensureCV() {
   if (cvReadyPromise) return cvReadyPromise;
-  cvReadyPromise = (async () => {
-    self.importScripts(OPENCV_URL);
-    if (typeof self.cv === 'function') {
-      cv = await self.cv();
-    } else if (self.cv instanceof Promise) {
-      cv = await self.cv;
-    } else if (self.cv && self.cv.Mat) {
-      cv = self.cv;
-    } else {
-      await new Promise((resolve) => {
-        if (self.cv) {
-          self.cv.onRuntimeInitialized = resolve;
-        } else {
-          self.Module = { onRuntimeInitialized: resolve };
-        }
-      });
-      cv = self.cv;
+  cvReadyPromise = new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (instance) => {
+      if (done) return;
+      done = true;
+      cv = instance || self.cv;
+      if (cv && typeof cv.then === 'function') {
+        delete cv.then;
+      }
+      resolve();
+    };
+
+    self.Module = {
+      onRuntimeInitialized() {
+        finish(self.cv);
+      }
+    };
+
+    try {
+      self.importScripts(OPENCV_URL);
+      const raw = self.cv;
+      if (typeof raw === 'function') {
+        Promise.resolve(raw()).then(finish, reject);
+      } else if (raw && typeof raw.Mat === 'function') {
+        finish(raw);
+      } else if (raw && typeof raw.then === 'function') {
+        raw.then(finish, reject);
+      } else if (raw) {
+        const prev = raw.onRuntimeInitialized;
+        raw.onRuntimeInitialized = () => {
+          if (prev) prev();
+          finish(raw);
+        };
+      }
+    } catch (err) {
+      reject(err);
     }
-    return cv;
-  })();
+  });
   return cvReadyPromise;
 }
 
