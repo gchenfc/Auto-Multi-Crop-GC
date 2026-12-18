@@ -22,14 +22,12 @@ let historyStack = [];
 let scale = 1.0;
 let panX = 0;
 let panY = 0;
-let isPanning = false;
-let startPanX = 0;
-let startPanY = 0;
 
-// Selection & Drag
+// Selection, Hover & Drag State
 let selectedPhotoIdx = -1;
-let draggingHandleIdx = -1;
-let didDragHandle = false;
+let hoverTarget = null; // { type: 'corner' | 'edge' | 'box', photoIdx, index }
+let dragState = null;   // { mode: 'pan' | 'corner' | 'edge' | 'box', ... }
+let lastMousePos = null; // { x, y } relative to canvas
 let currentFilter = 'all';
 
 // Task / Cancellation
@@ -40,6 +38,7 @@ let toastTimer = null;
 const canvas = document.getElementById('cropCanvas');
 const ctx = canvas.getContext('2d');
 const container = document.getElementById('canvas-container');
+const canvasTooltip = document.getElementById('canvas-tooltip');
 const welcomeOverlay = document.getElementById('welcome-overlay');
 const dropzoneCard = document.getElementById('dropzone-card');
 
@@ -80,8 +79,8 @@ function createWorkerClient(scriptPath, onEvent) {
   };
 }
 
-const cvWorker = createWorkerClient('cv-worker.js?v=3');
-const ortWorker = createWorkerClient('ort-worker.js?v=3', (evt) => {
+const cvWorker = createWorkerClient('cv-worker.js?v=4');
+const ortWorker = createWorkerClient('ort-worker.js?v=4', (evt) => {
   if (evt.type === 'modelProgress') {
     if (evt.stage === 'download') {
       const mbLoaded = (evt.loaded / (1024 * 1024)).toFixed(1);
@@ -708,10 +707,42 @@ function draw() {
     ctx.font = 'bold 13px sans-serif';
     ctx.fillText(`Photo ${pIdx + 1}`, corners[0].x + 8, corners[0].y - 8);
 
-    corners.forEach((pt) => {
+    // Highlight hovered or dragged edge
+    const activeEdgeIdx =
+      dragState?.mode === 'edge' && dragState.photoIdx === pIdx
+        ? dragState.index
+        : !dragState && hoverTarget?.type === 'edge' && hoverTarget.photoIdx === pIdx
+          ? hoverTarget.index
+          : -1;
+    if (activeEdgeIdx >= 0) {
+      const p1 = corners[activeEdgeIdx];
+      const p2 = corners[(activeEdgeIdx + 1) % 4];
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, isSelected ? 6 : 4, 0, Math.PI * 2);
-      ctx.fillStyle = isSelected ? '#ffffff' : (photo.flagged ? '#f59e0b' : '#22c55e');
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+
+    const activeCornerIdx =
+      dragState?.mode === 'corner' && dragState.photoIdx === pIdx
+        ? dragState.index
+        : !dragState && hoverTarget?.type === 'corner' && hoverTarget.photoIdx === pIdx
+          ? hoverTarget.index
+          : -1;
+
+    corners.forEach((pt, hIdx) => {
+      if (hIdx === activeCornerIdx) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 10, 0, Math.PI * 2);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, isSelected || hIdx === activeCornerIdx ? 6 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = isSelected || hIdx === activeCornerIdx ? '#ffffff' : (photo.flagged ? '#f59e0b' : '#22c55e');
       ctx.fill();
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 1.5;
@@ -787,77 +818,346 @@ function recomputePhotoFlags(photo) {
   photo.flag_reasons = reasons;
 }
 
-container.addEventListener('mousedown', (e) => {
-  if (activeTab !== 'editor' || !currentScanName) return;
-  const rect = canvas.getBoundingClientRect();
-  const mouseX = e.clientX - rect.left;
-  const mouseY = e.clientY - rect.top;
-  const scan = manifestData.scans[currentScanName];
+function distToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
 
-  for (let pIdx = 0; pIdx < scan.photos.length; pIdx++) {
-    const corners = scan.photos[pIdx].corners;
+function getPhotoTestOrder(photos) {
+  const order = [];
+  if (selectedPhotoIdx >= 0 && selectedPhotoIdx < photos.length) {
+    order.push(selectedPhotoIdx);
+  }
+  for (let i = photos.length - 1; i >= 0; i--) {
+    if (i !== selectedPhotoIdx) order.push(i);
+  }
+  return order;
+}
+
+function hitTestCanvas(mouseX, mouseY) {
+  if (!currentScanName || !manifestData.scans[currentScanName]) return null;
+  const photos = manifestData.scans[currentScanName].photos;
+  const order = getPhotoTestOrder(photos);
+
+  // 1. Corners
+  for (const pIdx of order) {
+    const corners = photos[pIdx].corners;
     for (let hIdx = 0; hIdx < 4; hIdx++) {
       const pt = imgToCanvas(corners[hIdx][0], corners[hIdx][1]);
-      if (Math.hypot(mouseX - pt.x, mouseY - pt.y) <= 10) {
-        saveStateToHistory();
-        selectedPhotoIdx = pIdx;
-        draggingHandleIdx = hIdx;
-        didDragHandle = false;
-        draw();
-        return;
+      if (Math.hypot(mouseX - pt.x, mouseY - pt.y) <= 11) {
+        return { type: 'corner', photoIdx: pIdx, index: hIdx };
       }
     }
   }
 
-  for (let pIdx = 0; pIdx < scan.photos.length; pIdx++) {
-    const corners = scan.photos[pIdx].corners.map((c) => imgToCanvas(c[0], c[1]));
-    if (pointInPolygon({ x: mouseX, y: mouseY }, corners)) {
-      selectedPhotoIdx = pIdx;
-      draw();
-      return;
+  // 2. Edges
+  for (const pIdx of order) {
+    const corners = photos[pIdx].corners.map((c) => imgToCanvas(c[0], c[1]));
+    for (let eIdx = 0; eIdx < 4; eIdx++) {
+      const p1 = corners[eIdx];
+      const p2 = corners[(eIdx + 1) % 4];
+      if (distToSegment(mouseX, mouseY, p1.x, p1.y, p2.x, p2.y) <= 8) {
+        return { type: 'edge', photoIdx: pIdx, index: eIdx };
+      }
     }
   }
 
-  isPanning = true;
-  startPanX = mouseX - panX;
-  startPanY = mouseY - panY;
-  container.classList.add('grabbing');
+  // 3. Inside box
+  for (const pIdx of order) {
+    const corners = photos[pIdx].corners.map((c) => imgToCanvas(c[0], c[1]));
+    if (pointInPolygon({ x: mouseX, y: mouseY }, corners)) {
+      return { type: 'box', photoIdx: pIdx, index: -1 };
+    }
+  }
+
+  return null;
+}
+
+function getEdgeResizeCursor(photoIdx, edgeIdx) {
+  const photos = manifestData.scans[currentScanName]?.photos;
+  if (!photos || !photos[photoIdx]) return 'move';
+  const c = photos[photoIdx].corners;
+  const p1 = c[edgeIdx];
+  const p2 = c[(edgeIdx + 1) % 4];
+  // Normal angle in degrees (0 = horizontal, 90 = vertical)
+  let deg = (Math.atan2(-(p2[0] - p1[0]), p2[1] - p1[1]) * 180) / Math.PI;
+  deg = ((deg % 180) + 180) % 180;
+  if (deg < 22.5 || deg >= 157.5) return 'ew-resize';
+  if (deg < 67.5) return 'nesw-resize';
+  if (deg < 112.5) return 'ns-resize';
+  return 'nwse-resize';
+}
+
+function updateHoverUI(mouseX, mouseY, shiftKey) {
+  const CORNER_LABELS = ['TL', 'TR', 'BR', 'BL'];
+  const EDGE_LABELS = ['Top', 'Right', 'Bottom', 'Left'];
+  let tooltipText = '';
+  let cursor = 'grab';
+
+  if (dragState?.mode === 'pan') {
+    cursor = 'grabbing';
+    tooltipText = 'Panning view';
+  } else if (shiftKey && !dragState) {
+    cursor = 'grab';
+    tooltipText = 'Drag to pan';
+  } else {
+    const target = dragState
+      ? { type: dragState.mode, photoIdx: dragState.photoIdx, index: dragState.index }
+      : hoverTarget;
+
+    if (target?.type === 'corner') {
+      cursor = 'move';
+      tooltipText = `Drag corner (${CORNER_LABELS[target.index] || target.index + 1})`;
+    } else if (target?.type === 'edge') {
+      cursor = getEdgeResizeCursor(target.photoIdx, target.index);
+      tooltipText = `Drag edge (${EDGE_LABELS[target.index] || target.index + 1})`;
+    } else if (target?.type === 'box') {
+      cursor = dragState ? 'grabbing' : 'grab';
+      tooltipText = `Drag to move Photo ${target.photoIdx + 1}`;
+    }
+  }
+
+  container.style.cursor = cursor;
+  if (tooltipText && mouseX !== null && mouseY !== null) {
+    canvasTooltip.innerText = tooltipText;
+    canvasTooltip.style.display = 'block';
+    const maxX = Math.max(8, container.clientWidth - canvasTooltip.offsetWidth - 8);
+    const maxY = Math.max(8, container.clientHeight - canvasTooltip.offsetHeight - 8);
+    canvasTooltip.style.left = `${Math.min(maxX, Math.max(8, mouseX + 14))}px`;
+    canvasTooltip.style.top = `${Math.min(maxY, Math.max(8, mouseY + 14))}px`;
+  } else {
+    canvasTooltip.style.display = 'none';
+  }
+}
+
+function sameHoverTarget(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.type === b.type && a.photoIdx === b.photoIdx && a.index === b.index;
+}
+
+canvas.addEventListener('auxclick', (e) => {
+  if (e.button === 1) e.preventDefault();
 });
 
-container.addEventListener('mousemove', (e) => {
+canvas.addEventListener('mousedown', (e) => {
+  if (activeTab !== 'editor' || !currentScanName) return;
+  if (e.button !== 0 && e.button !== 1) return;
+  e.preventDefault();
+
+  const rect = canvas.getBoundingClientRect();
+  const mouseX = e.clientX - rect.left;
+  const mouseY = e.clientY - rect.top;
+  lastMousePos = { x: mouseX, y: mouseY };
+
+  // Middle-click or Shift+Left-click always pans
+  if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
+    dragState = {
+      mode: 'pan',
+      wasPanOverride: true,
+      startMouseX: mouseX,
+      startMouseY: mouseY,
+      startPanX: panX,
+      startPanY: panY,
+      moved: false
+    };
+    updateHoverUI(mouseX, mouseY, e.shiftKey);
+    return;
+  }
+
+  const hit = hitTestCanvas(mouseX, mouseY);
+  if (hit) {
+    selectedPhotoIdx = hit.photoIdx;
+    const photo = manifestData.scans[currentScanName].photos[hit.photoIdx];
+    const imgPt = canvasToImg(mouseX, mouseY);
+    dragState = {
+      mode: hit.type,
+      photoIdx: hit.photoIdx,
+      index: hit.index,
+      startMouseX: mouseX,
+      startMouseY: mouseY,
+      startImgX: imgPt.x,
+      startImgY: imgPt.y,
+      origCorners: photo.corners.map((c) => [...c]),
+      moved: false,
+      historySaved: false
+    };
+    draw();
+    updateHoverUI(mouseX, mouseY, e.shiftKey);
+    return;
+  }
+
+  dragState = {
+    mode: 'pan',
+    wasPanOverride: false,
+    startMouseX: mouseX,
+    startMouseY: mouseY,
+    startPanX: panX,
+    startPanY: panY,
+    moved: false
+  };
+  updateHoverUI(mouseX, mouseY, e.shiftKey);
+});
+
+async function finishDrag() {
+  if (!dragState) return;
+  // Clear dragState synchronously BEFORE any await so a handle can never stay stuck
+  const finished = dragState;
+  dragState = null;
+
+  if (lastMousePos) {
+    hoverTarget = hitTestCanvas(lastMousePos.x, lastMousePos.y);
+    updateHoverUI(lastMousePos.x, lastMousePos.y, false);
+  } else {
+    container.style.cursor = 'grab';
+    canvasTooltip.style.display = 'none';
+  }
+
+  if (finished.mode === 'pan') {
+    if (!finished.moved && !finished.wasPanOverride) {
+      selectedPhotoIdx = -1;
+      draw();
+    }
+    return;
+  }
+
+  if (finished.moved && currentScanName) {
+    const photo = manifestData.scans[currentScanName]?.photos[finished.photoIdx];
+    if (photo) {
+      renderScanList();
+      try {
+        await recropSinglePhoto(currentScanName, photo);
+      } catch (err) {
+        console.error('Re-crop after drag failed:', err);
+      }
+      updateInfoCard();
+    }
+  }
+}
+
+window.addEventListener('mousemove', (e) => {
   if (activeTab !== 'editor') return;
+
+  if (dragState && e.buttons === 0) {
+    finishDrag();
+    return;
+  }
+
   const rect = canvas.getBoundingClientRect();
   const mouseX = e.clientX - rect.left;
   const mouseY = e.clientY - rect.top;
 
-  if (draggingHandleIdx >= 0 && selectedPhotoIdx >= 0) {
-    const imgPt = canvasToImg(mouseX, mouseY);
-    const photo = manifestData.scans[currentScanName].photos[selectedPhotoIdx];
-    photo.corners[draggingHandleIdx] = [
-      Math.round(imgPt.x * 100) / 100,
-      Math.round(imgPt.y * 100) / 100
-    ];
-    recomputePhotoFlags(photo);
-    didDragHandle = true;
+  if (dragState) {
+    lastMousePos = { x: mouseX, y: mouseY };
+    const dx = mouseX - dragState.startMouseX;
+    const dy = mouseY - dragState.startMouseY;
+
+    if (!dragState.moved && Math.hypot(dx, dy) > 1.5) {
+      dragState.moved = true;
+      if (dragState.mode !== 'pan' && !dragState.historySaved) {
+        saveStateToHistory();
+        dragState.historySaved = true;
+      }
+    }
+
+    if (dragState.mode === 'pan') {
+      panX = dragState.startPanX + dx;
+      panY = dragState.startPanY + dy;
+      draw();
+    } else if (currentScanName) {
+      const photo = manifestData.scans[currentScanName]?.photos[dragState.photoIdx];
+      if (!photo) return;
+      const imgPt = canvasToImg(mouseX, mouseY);
+      const dImgX = imgPt.x - dragState.startImgX;
+      const dImgY = imgPt.y - dragState.startImgY;
+
+      if (dragState.mode === 'corner') {
+        photo.corners[dragState.index] = [
+          Math.round(imgPt.x * 100) / 100,
+          Math.round(imgPt.y * 100) / 100
+        ];
+      } else if (dragState.mode === 'edge') {
+        const i1 = dragState.index;
+        const i2 = (dragState.index + 1) % 4;
+        photo.corners[i1] = [
+          Math.round((dragState.origCorners[i1][0] + dImgX) * 100) / 100,
+          Math.round((dragState.origCorners[i1][1] + dImgY) * 100) / 100
+        ];
+        photo.corners[i2] = [
+          Math.round((dragState.origCorners[i2][0] + dImgX) * 100) / 100,
+          Math.round((dragState.origCorners[i2][1] + dImgY) * 100) / 100
+        ];
+      } else if (dragState.mode === 'box') {
+        photo.corners = dragState.origCorners.map(([ox, oy]) => [
+          Math.round((ox + dImgX) * 100) / 100,
+          Math.round((oy + dImgY) * 100) / 100
+        ]);
+      }
+
+      recomputePhotoFlags(photo);
+      draw();
+    }
+
+    updateHoverUI(mouseX, mouseY, e.shiftKey);
+    return;
+  }
+
+  // Hover detection when not dragging
+  const inside = mouseX >= 0 && mouseY >= 0 && mouseX <= rect.width && mouseY <= rect.height;
+  if (!inside) {
+    if (hoverTarget) {
+      hoverTarget = null;
+      draw();
+    }
+    canvasTooltip.style.display = 'none';
+    lastMousePos = null;
+    return;
+  }
+
+  lastMousePos = { x: mouseX, y: mouseY };
+  const nextHover = e.shiftKey ? null : hitTestCanvas(mouseX, mouseY);
+  if (!sameHoverTarget(hoverTarget, nextHover)) {
+    hoverTarget = nextHover;
     draw();
-  } else if (isPanning) {
-    panX = mouseX - startPanX;
-    panY = mouseY - startPanY;
-    draw();
+  }
+  updateHoverUI(mouseX, mouseY, e.shiftKey);
+});
+
+window.addEventListener('mouseup', () => {
+  if (dragState) finishDrag();
+});
+
+window.addEventListener('blur', () => {
+  if (dragState) finishDrag();
+});
+
+canvas.addEventListener('mouseleave', () => {
+  if (!dragState) {
+    lastMousePos = null;
+    if (hoverTarget) {
+      hoverTarget = null;
+      draw();
+    }
+    canvasTooltip.style.display = 'none';
   }
 });
 
-container.addEventListener('mouseup', async () => {
-  if (didDragHandle && currentScanName && selectedPhotoIdx >= 0) {
-    const photo = manifestData.scans[currentScanName].photos[selectedPhotoIdx];
-    renderScanList();
-    await recropSinglePhoto(currentScanName, photo);
-    updateInfoCard();
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Shift' && activeTab === 'editor' && lastMousePos && !dragState) {
+    updateHoverUI(lastMousePos.x, lastMousePos.y, true);
   }
-  isPanning = false;
-  draggingHandleIdx = -1;
-  didDragHandle = false;
-  container.classList.remove('grabbing');
+});
+
+document.addEventListener('keyup', (e) => {
+  if (e.key === 'Shift' && activeTab === 'editor' && lastMousePos && !dragState) {
+    hoverTarget = hitTestCanvas(lastMousePos.x, lastMousePos.y);
+    draw();
+    updateHoverUI(lastMousePos.x, lastMousePos.y, false);
+  }
 });
 
 container.addEventListener('wheel', (e) => {
